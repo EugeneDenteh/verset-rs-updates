@@ -1,9 +1,7 @@
-# Folio desktop updates
+# Verset Research Studio for Windows
 
-Download the latest signed Windows x64 update from [Releases](https://github.com/EugeneDenteh/folio-updates/releases/latest).
+**Verset.RS — Everything a research paper needs, in one project.**
 
-An existing full Folio installation is required. If your copy still uses the older private update channel, download and run the update EXE once, choosing your existing Folio installation folder if asked. Later updates are available in Settings → Updates.
+Use the [product website](https://verset-rs.github.io/) for a new Windows installation. In an existing installation, open **Settings → Updates** for the signed upgrade. Updates use the existing installation folder and preserve projects, account settings, and local model files.
 
-Updates preserve projects, account settings and model files. Each release includes the installer, signed `folio-update.json`, `release-files.json` and `SHA256SUMS.txt`.
-
-This repository distributes desktop updates. Folio's source repository remains private.
+The [latest release](https://github.com/EugeneDenteh/verset-rs-updates/releases/latest) contains the Windows setup files, the signed update manifest, and SHA-256 checksums. This repository distributes the release files. The application source repository is private.
