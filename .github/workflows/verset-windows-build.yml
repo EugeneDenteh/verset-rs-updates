@@ -1,0 +1,70 @@
+name: Build the verified Verset Windows installer
+on:
+  push:
+    branches: [codex/verset-1-17-4-windows-build]
+    paths: [.github/workflows/verset-windows-build.yml]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Rebuild from the previous full release and the verified compact update
+        shell: pwsh
+        run: |
+          $repo='EugeneDenteh/verset-rs-updates'
+          $root=Join-Path $env:RUNNER_TEMP 'verset-build'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $draft=gh api "repos/$repo/releases/491949172" | ConvertFrom-Json
+          if (!$draft.draft -or $draft.tag_name -ne 'v1.17.4') { throw 'The expected draft is missing.' }
+          $fullName='FolioUpdateSetup-1.17.4-x64.exe'
+          $baseName='FolioUpdateSetup-1.17.3-x64.exe'
+          $patchName='FolioUpdateSetup-1.17.4-x64-patch.exe'
+          $kitName='verset-windows-build-kit.zip'
+          gh release download v1.17.3 --repo $repo --dir $root --pattern $baseName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release download v1.17.4 --repo $repo --dir $root --pattern $patchName --pattern $kitName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $expected=@{
+            $baseName='898c9ff303ca57974bfadba6cd93f013201fc029cee80649af9f4266f083cd28'
+            $patchName='007cef7e1c8e9d455d4908e1b4f5d0e25b8f0a087d9fa2acdf83af279357d54b'
+            $kitName='4b2d533fb9808c1c3eee9e3317e1a6b4eee7de2661699f131d783c7c9c4e8001'
+          }
+          foreach ($asset in $expected.Keys) {
+            if ((Get-FileHash -LiteralPath (Join-Path $root $asset)).Hash -ne $expected[$asset]) { throw "Checksum mismatch for $asset" }
+          }
+          Expand-Archive -LiteralPath (Join-Path $root $kitName) -DestinationPath "$root/kit"
+          & "$root/kit/innounp.exe" -x -y "-d$root/base" "$root/$baseName" *> "$root/base.log"
+          if ($LASTEXITCODE -ne 0) { Get-Content "$root/base.log" -Tail 10; exit $LASTEXITCODE }
+          & "$root/kit/innounp.exe" -x -y "-d$root/patch" "$root/$patchName" *> "$root/patch.log"
+          if ($LASTEXITCODE -ne 0) { Get-Content "$root/patch.log" -Tail 10; exit $LASTEXITCODE }
+          $payload=Join-Path $root 'base/{app}'
+          & robocopy "$root/patch/{app}" $payload /E /IS /IT /R:2 /W:1 /NFL /NDL /NJH /NJS /NP
+          if ($LASTEXITCODE -ge 8) { throw 'The full installer payload could not be updated.' }
+          $package=Get-Content -LiteralPath "$payload/resources/app/package.json" -Raw | ConvertFrom-Json
+          if ($package.version -ne '1.17.4' -or $package.productName -ne 'Verset.RS') { throw 'Package branding or version is incorrect.' }
+          foreach ($name in 'resources/app/desktop/cloud-project-migration.cjs','resources/app/desktop/windows-shortcuts.cjs','resources/app/tools/node.exe','resources/app/tools/tectonic.exe','resources/app/dist/tex/swiftlatexxetex.wasm','tools/alder-python/python.exe','tools/llama-b11763-cpu/llama-server.exe') {
+            if (!(Test-Path -LiteralPath "$payload/$name" -PathType Leaf)) { throw "The payload lacks $name" }
+          }
+          foreach ($name in 'folio-location.json','data','resources/app/tools/folio-cloud-connection.json','resources/app/tools/installer-build/release-signing-key.pem') {
+            if (Test-Path -LiteralPath "$payload/$name") { throw "Unexpected private file $name" }
+          }
+          $destination=Join-Path $root 'out'
+          New-Item -ItemType Directory -Path $destination | Out-Null
+          & "$root/kit/compiler/ISCC.exe" /Qp "/DPayload=$payload" /DAppVersion=1.17.4 "/DOutput=$destination" /DOnlineSetup=1 /DUniversalSetup=1 "$root/kit/desktop/installer.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $full=Get-Item -LiteralPath "$destination/$fullName"
+          if ($full.Length -lt 1400000000 -or $full.Length -ge 2000000000) { throw 'Full installer size is unexpected.' }
+          $hash=(Get-FileHash -LiteralPath $full.FullName).Hash.ToLowerInvariant()
+          $archive=& "$root/kit/innounp.exe" -v $full.FullName
+          if ($LASTEXITCODE -ne 0 -or !($archive -match 'windows-shortcuts\.cjs') -or !($archive -match 'cloud-project-migration\.cjs')) { throw 'The full installer file list failed verification.' }
+          gh release upload v1.17.4 "$($full.FullName)#Windows installer and full update" --repo $repo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $asset=gh api "repos/$repo/releases/491949172/assets" --jq '.[] | select(.name=="FolioUpdateSetup-1.17.4-x64.exe")' | ConvertFrom-Json
+          if ($asset.size -ne $full.Length -or $asset.digest -ne "sha256:$hash" -or $asset.state -ne 'uploaded') { throw 'The published draft asset differs from the verified installer.' }
+          gh release delete-asset v1.17.4 $kitName --repo $repo --yes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "Verified full Windows installer $($asset.size) bytes, SHA-256 $hash"
