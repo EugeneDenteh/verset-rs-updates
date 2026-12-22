@@ -1,10 +1,11 @@
-name: Build the verified Verset Windows installer
+name: Verify and publish the Verset Windows installer
 on:
   push:
-    branches: [codex/verset-1-17-7-windows-build]
+    branches: [codex/verset-1-17-7-windows-upload-retry]
     paths: [.github/workflows/verset-windows-build.yml]
 permissions:
   contents: write
+  actions: write
 jobs:
   build:
     runs-on: windows-latest
@@ -61,12 +62,42 @@ jobs:
           $hash=(Get-FileHash -LiteralPath $full.FullName).Hash.ToLowerInvariant()
           $archive=& "$root/kit/innounp.exe" -v $full.FullName
           if ($LASTEXITCODE -ne 0 -or !($archive -match 'windows-shortcuts\.cjs') -or !($archive -match 'cloud-project-migration\.cjs')) { throw 'The full installer file list failed verification.' }
-          gh release upload v1.17.7 "$($full.FullName)#Windows installer and full update" --repo $repo
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $asset=gh api "repos/$repo/releases/493178677/assets" --jq '.[] | select(.name=="FolioUpdateSetup-1.17.7-x64.exe")' | ConvertFrom-Json
-          if ($asset.size -ne $full.Length -or $asset.digest -ne "sha256:$hash" -or $asset.state -ne 'uploaded') { throw 'The published draft asset differs from the verified installer.' }
-          gh release delete-asset v1.17.7 $kitName --repo $repo --yes
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "Verified full Windows installer $($asset.size) bytes, SHA-256 $hash"
-
-
+          ("$hash  "+$fullName) | Set-Content -LiteralPath "$destination/SHA256SUMS.txt" -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-windows-installer
+          path: ${{ runner.temp }}/verset-build/out/*
+          compression-level: 0
+          retention-days: 1
+  publish:
+    runs-on: ubuntu-latest
+    needs: build
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-windows-installer
+      - name: Publish the verified installer to the draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=EugeneDenteh/verset-rs-updates
+          name=FolioUpdateSetup-1.17.7-x64.exe
+          sha256sum --check SHA256SUMS.txt
+          release="$(gh api "repos/$repo/releases/493178677")"
+          if ! jq -e '.draft and .tag_name=="v1.17.7"' <<< "$release"; then exit 0; fi
+          if jq -e --arg name "$name" '.assets[]|select(.name==$name and .state=="uploaded")' <<< "$release"; then exit 0; fi
+          gh run cancel 51112484206 --repo "$repo" || true
+          gh run watch 51112484206 --repo "$repo" --interval 10 --compact || true
+          release="$(gh api "repos/$repo/releases/493178677")"
+          if ! jq -e '.draft and .tag_name=="v1.17.7"' <<< "$release"; then exit 0; fi
+          if jq -e --arg name "$name" '.assets[]|select(.name==$name and .state=="uploaded")' <<< "$release"; then exit 0; fi
+          id="$(jq -r --arg name "$name" '.assets[]|select(.name==$name and .state=="starter")|.id' <<< "$release")"
+          if test -n "$id"; then gh api --method DELETE "repos/$repo/releases/assets/$id"; fi
+          gh release upload v1.17.7 "$name#Windows installer and full update" --repo "$repo"
+          digest="$(cut -d ' ' -f 1 SHA256SUMS.txt)"
+          size="$(stat -c '%s' "$name")"
+          gh api "repos/$repo/releases/493178677/assets" | jq -e --arg name "$name" --arg digest "sha256:$digest" --argjson size "$size" 'any(.[]; .name==$name and .digest==$digest and .size==$size and .state=="uploaded")'
+          gh release delete-asset v1.17.7 verset-windows-build-kit.zip --repo "$repo" --yes
