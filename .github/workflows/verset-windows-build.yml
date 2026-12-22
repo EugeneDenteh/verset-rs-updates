@@ -1,7 +1,7 @@
 name: Build the verified Verset Windows installer
 on:
   push:
-    branches: [codex/verset-1-17-7-windows-build]
+    branches: [codex/verset-1-17-8-windows-build]
     paths: [.github/workflows/verset-windows-build.yml]
 permissions:
   contents: write
@@ -18,20 +18,20 @@ jobs:
           $repo='EugeneDenteh/verset-rs-updates'
           $root=Join-Path $env:RUNNER_TEMP 'verset-build'
           New-Item -ItemType Directory -Path $root | Out-Null
-          $draft=gh api "repos/$repo/releases/493178677" | ConvertFrom-Json
-          if (!$draft.draft -or $draft.tag_name -ne 'v1.17.7') { throw 'The expected draft is missing.' }
-          $fullName='FolioUpdateSetup-1.17.7-x64.exe'
-          $baseName='FolioUpdateSetup-1.17.6-x64.exe'
-          $patchName='FolioUpdateSetup-1.17.7-x64-patch.exe'
+          $draft=gh api "repos/$repo/releases/493284809" | ConvertFrom-Json
+          if (!$draft.draft -or $draft.tag_name -ne 'v1.17.8') { throw 'The expected draft is missing.' }
+          $fullName='FolioUpdateSetup-1.17.8-x64.exe'
+          $baseName='FolioUpdateSetup-1.17.7-x64.exe'
+          $patchName='FolioUpdateSetup-1.17.8-x64-patch.exe'
           $kitName='verset-windows-build-kit.zip'
-          gh release download v1.17.6 --repo $repo --dir $root --pattern $baseName
+          gh release download v1.17.7 --repo $repo --dir $root --pattern $baseName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          gh release download v1.17.7 --repo $repo --dir $root --pattern $patchName --pattern $kitName
+          gh release download v1.17.8 --repo $repo --dir $root --pattern $patchName --pattern $kitName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected=@{
-            $baseName='65668e1433924168d9f79104e3adeda938ec22c74136d3dd5deb539cb60931c9'
-            $patchName='4e85451ad47daadc63729cb5c3500d6451e0a06540a34fe327c05f8605504a4b'
-            $kitName='4b2d533fb9808c1c3eee9e3317e1a6b4eee7de2661699f131d783c7c9c4e8001'
+            $baseName='94bd19a3dd1afb7ab922d2689ffbac260ae644e6d74fe53ec4b9cfa75430fe3a'
+            $patchName='58f9e2ddfb2bc3bdb2d36b9bd003d1f89f7d1d4c50c1c59e475a5d99e8aad6a6'
+            $kitName='2edbdf6461e6230698ee8fc153fe84c197a5f6a4a13498e0f9187155efbb8d68'
           }
           foreach ($asset in $expected.Keys) {
             if ((Get-FileHash -LiteralPath (Join-Path $root $asset)).Hash -ne $expected[$asset]) { throw "Checksum mismatch for $asset" }
@@ -42,11 +42,17 @@ jobs:
           & "$root/kit/innounp.exe" -x -y "-d$root/patch" "$root/$patchName" *> "$root/patch.log"
           if ($LASTEXITCODE -ne 0) { Get-Content "$root/patch.log" -Tail 10; exit $LASTEXITCODE }
           $payload=Join-Path $root 'base/{app}'
+          $retired=Join-Path $payload 'resources/app/dist/office-templates'
+          if (Test-Path -LiteralPath $retired) {
+            $resolved=(Resolve-Path -LiteralPath $retired).Path
+            if ($resolved -notlike "$root\base\*") { throw 'Office gallery is outside the build directory.' }
+            Remove-Item -LiteralPath $resolved -Recurse -Force
+          }
           & robocopy "$root/patch/{app}" $payload /E /IS /IT /R:2 /W:1 /NFL /NDL /NJH /NJS /NP
           if ($LASTEXITCODE -ge 8) { throw 'The full installer payload could not be updated.' }
           $package=Get-Content -LiteralPath "$payload/resources/app/package.json" -Raw | ConvertFrom-Json
-          if ($package.version -ne '1.17.7' -or $package.productName -ne 'Verset.RS') { throw 'Package branding or version is incorrect.' }
-          foreach ($name in 'resources/app/office-template-covers.mjs','resources/app/dist/office-templates/open-source/acs-manuscript.docx','resources/app/desktop/cloud-project-migration.cjs','resources/app/desktop/windows-shortcuts.cjs','resources/app/tools/node.exe','resources/app/tools/tectonic.exe','resources/app/dist/tex/swiftlatexxetex.wasm','tools/alder-python/python.exe','tools/llama-b11763-cpu/llama-server.exe') {
+          if ($package.version -ne '1.17.8' -or $package.productName -ne 'Verset.RS') { throw 'Package branding or version is incorrect.' }
+          foreach ($name in 'resources/app/dist/office-templates/open-source/pip-and-the-silver-seed.docx','resources/app/desktop/cloud-project-migration.cjs','resources/app/desktop/windows-shortcuts.cjs','resources/app/tools/node.exe','resources/app/tools/tectonic.exe','resources/app/dist/tex/swiftlatexxetex.wasm','tools/alder-python/python.exe','tools/llama-b11763-cpu/llama-server.exe') {
             if (!(Test-Path -LiteralPath "$payload/$name" -PathType Leaf)) { throw "The payload lacks $name" }
           }
           foreach ($name in 'folio-location.json','data','resources/app/tools/folio-cloud-connection.json','resources/app/tools/installer-build/release-signing-key.pem') {
@@ -54,19 +60,20 @@ jobs:
           }
           $destination=Join-Path $root 'out'
           New-Item -ItemType Directory -Path $destination | Out-Null
-          & "$root/kit/compiler/ISCC.exe" /Qp "/DPayload=$payload" /DAppVersion=1.17.7 "/DOutput=$destination" /DOnlineSetup=1 /DUniversalSetup=1 "$root/kit/desktop/installer.iss"
+          & "$root/kit/compiler/ISCC.exe" /Qp "/DPayload=$payload" /DAppVersion=1.17.8 "/DOutput=$destination" /DOnlineSetup=1 /DUniversalSetup=1 "$root/kit/desktop/installer.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $full=Get-Item -LiteralPath "$destination/$fullName"
           if ($full.Length -lt 1400000000 -or $full.Length -ge 2000000000) { throw 'Full installer size is unexpected.' }
           $hash=(Get-FileHash -LiteralPath $full.FullName).Hash.ToLowerInvariant()
           $archive=& "$root/kit/innounp.exe" -v $full.FullName
           if ($LASTEXITCODE -ne 0 -or !($archive -match 'windows-shortcuts\.cjs') -or !($archive -match 'cloud-project-migration\.cjs')) { throw 'The full installer file list failed verification.' }
-          gh release upload v1.17.7 "$($full.FullName)#Windows installer and full update" --repo $repo
+          gh release upload v1.17.8 "$($full.FullName)#Windows installer and full update" --repo $repo
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $asset=gh api "repos/$repo/releases/493178677/assets" --jq '.[] | select(.name=="FolioUpdateSetup-1.17.7-x64.exe")' | ConvertFrom-Json
+          $asset=gh api "repos/$repo/releases/493284809/assets" --jq '.[] | select(.name=="FolioUpdateSetup-1.17.8-x64.exe")' | ConvertFrom-Json
           if ($asset.size -ne $full.Length -or $asset.digest -ne "sha256:$hash" -or $asset.state -ne 'uploaded') { throw 'The published draft asset differs from the verified installer.' }
-          gh release delete-asset v1.17.7 $kitName --repo $repo --yes
+          gh release delete-asset v1.17.8 $kitName --repo $repo --yes
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "Verified full Windows installer $($asset.size) bytes, SHA-256 $hash"
+
 
 
